@@ -1,5 +1,5 @@
 [package]
-name = "ttyr"
+name = "ttyr-cli"
 version = "0.1.0"
 edition = "2024"
 description = "A minimalist terminal typing speed test with lowercase words tuned for Colemak-DH"
@@ -7,6 +7,10 @@ license = "Apache-2.0"
 repository = "https://github.com/ryanjayleyva/ttyr"
 keywords = ["colemak", "terminal", "tui", "typing", "wpm"]
 categories = ["command-line-utilities"]
+
+[[bin]]
+name = "ttyr"
+path = "src/main.rs"
 
 [dependencies]
 crossterm = "0.29.0"
