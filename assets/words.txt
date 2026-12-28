@@ -286,7 +286,6 @@ miss
 money
 mother
 mountain
-mr
 off
 oil
 page
@@ -348,7 +347,6 @@ add
 act
 aid
 ate
-eater
 earn
 east
 easy
@@ -374,7 +372,6 @@ rate
 rent
 ring
 snow
-sin
 sign
 signs
 shoot
@@ -422,7 +419,6 @@ theme
 thin
 third
 throat
-throne
 tiny
 title
 toast
@@ -436,7 +432,7 @@ top
 total
 touch
 tough
-towards
+toward
 track
 trade
 treat
@@ -445,3 +441,7 @@ trial
 trip
 troop
 truth
+of
+do
+my
+by
