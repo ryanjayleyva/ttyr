@@ -25,6 +25,8 @@ const INCORRECT: Style = Style::new().fg(Color::Red);
 const INCORRECT_SPACE: Style = Style::new().bg(Color::Red);
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const UNTYPED: Style = DIM;
+/// Default foreground, so hints stay readable on light and dark themes alike.
+const HINT: Style = Style::new().add_modifier(Modifier::DIM);
 const ACCENT: Style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
@@ -76,7 +78,10 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
         frame.render_widget(Paragraph::new(line), Rect::new(text.x, y, text.width, 1));
     }
 
-    frame.render_widget(Paragraph::new(Span::styled(hint_text, DIM)), hint);
+    frame.render_widget(
+        Paragraph::new(Span::styled(hint_text, HINT)).centered(),
+        hint,
+    );
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
@@ -85,7 +90,7 @@ fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
         result_line("accuracy", r.accuracy, "%"),
         result_line("consistency", r.consistency, "%"),
         Line::from(""),
-        Line::from(Span::styled(RESULTS_HINT, DIM)),
+        Line::from(Span::styled(RESULTS_HINT, HINT)),
     ];
     let width = RESULTS_HINT.len() as u16;
     frame.render_widget(Paragraph::new(lines), centered(area, width, 5));
@@ -490,5 +495,37 @@ mod tests {
             })
             .unwrap();
         assert_eq!(usize::from(cursor_y), timer_y + 2);
+    }
+
+    /// Column of the first char of `needle` on the first line containing it.
+    fn column_of(buf: &Buffer, needle: &str) -> (u16, u16) {
+        let (y, line) = lines(buf)
+            .into_iter()
+            .enumerate()
+            .find(|(_, l)| l.contains(needle))
+            .unwrap();
+        (line.find(needle).unwrap() as u16, y as u16)
+    }
+
+    #[test]
+    fn typing_hints_are_centered_on_screen() {
+        let (running, _) = typed(3);
+        for (app, hint) in [(App::new(), IDLE_HINT), (running, RUNNING_HINT)] {
+            let (x, _) = column_of(&render(&app, 80, 24), hint);
+            assert_eq!(usize::from(x), (80 - hint.chars().count()) / 2);
+        }
+    }
+
+    #[test]
+    fn hints_use_default_color_with_dim_modifier() {
+        let buf = render(&App::new(), 80, 24);
+        let (x, y) = column_of(&buf, IDLE_HINT);
+        let cell = &buf[(x, y)];
+        assert_eq!(cell.fg, Color::Reset);
+        assert!(cell.modifier.contains(Modifier::DIM));
+        let buf = render(&results_app(), 80, 24);
+        let (x, y) = column_of(&buf, RESULTS_HINT);
+        assert_eq!(buf[(x, y)].fg, Color::Reset);
+        assert!(buf[(x, y)].modifier.contains(Modifier::DIM));
     }
 }
