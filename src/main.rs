@@ -4,6 +4,8 @@ mod metrics;
 #[allow(dead_code)]
 mod text;
 #[allow(dead_code)]
+mod timer;
+#[allow(dead_code)]
 mod typing;
 
 fn main() {
