@@ -5,6 +5,14 @@ A minimalist typing speed test for the terminal, inspired by Monkeytype.
 You get 30 seconds of random lowercase English words, tuned for the Colemak-DH
 layout. The timer starts on your first keystroke.
 
+## Install
+
+```
+cargo install ttyr-cli
+```
+
+This installs the `ttyr` command. It needs Rust 1.88 or newer.
+
 ## Keys
 
 | Key                 | Action                           |
