@@ -86,7 +86,7 @@ impl App {
             }
             (Screen::Running, Action::Char(c)) => self.typing.type_char(c),
             (Screen::Running, Action::Backspace) => self.typing.backspace(),
-            (Screen::Results(_), Action::Restart) => self.reset(),
+            (_, Action::Restart) => self.reset(),
             _ => {}
         }
     }
@@ -167,16 +167,30 @@ mod tests {
     }
 
     #[test]
-    fn idle_ignores_backspace_restart_and_tick() {
+    fn idle_ignores_backspace_and_tick() {
         let t0 = Instant::now();
         let mut app = App::fresh(t0);
         let target = app.typing().target().to_owned();
         app.handle(Action::Backspace, t0);
-        app.handle(Action::Restart, t0);
         app.tick(secs(t0, 100.0));
         assert_eq!(app.screen(), Screen::Idle);
         assert_eq!(app.typing().target(), target);
         assert_eq!(app.typing().cursor(), 0);
+    }
+
+    #[test]
+    fn idle_restart_rerolls_text_and_stays_idle() {
+        let t0 = Instant::now();
+        let mut app = App::fresh(t0);
+        let old = app.typing().target().to_owned();
+        app.handle(Action::Restart, t0);
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_ne!(app.typing().target(), old);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        // The timer is not running: a long wait leaves it Idle with full time.
+        app.tick(secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
     }
 
     #[test]
@@ -189,16 +203,74 @@ mod tests {
     }
 
     #[test]
-    fn running_types_backspaces_and_ignores_restart() {
+    fn running_types_and_backspaces() {
         let t0 = Instant::now();
         let mut app = running(t0);
         app.handle(Action::Char('x'), secs(t0, 1.0));
         assert_eq!(app.typing().cursor(), 2);
         app.handle(Action::Backspace, secs(t0, 1.0));
         assert_eq!(app.typing().cursor(), 1);
-        app.handle(Action::Restart, secs(t0, 1.0));
+    }
+
+    #[test]
+    fn running_restart_abandons_run_without_results() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        let old = app.typing().target().to_owned();
+        type_next(&mut app, 5, secs(t0, 5.0));
+        app.tick(secs(t0, 10.0));
+        app.handle(Action::Restart, secs(t0, 12.0));
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_eq!(app.typing().cursor(), 0);
+        assert_eq!(app.typing().total_keystrokes(), 0);
+        assert_ne!(app.typing().target(), old);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        assert!(app.sampler.samples().is_empty());
+        // A fresh timer starts at the next first char, long after the old one began.
+        app.handle(Action::Char('a'), secs(t0, 100.0));
         assert_eq!(app.screen(), Screen::Running);
-        assert_eq!(app.typing().cursor(), 1);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        app.tick(secs(t0, 110.0));
+        assert_eq!(app.remaining(), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn restart_then_typing_works_immediately() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Restart, secs(t0, 1.0));
+        type_ok(&mut app, 3, secs(t0, 1.0));
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.typing().cursor(), 3);
+    }
+
+    #[test]
+    fn restart_around_the_deadline_ends_in_fresh_idle() {
+        let deadline = Duration::from_secs(TEST_SECS);
+        for at in [deadline - Duration::from_nanos(1), deadline, deadline * 2] {
+            let t0 = Instant::now();
+            let mut app = running(t0);
+            type_next(&mut app, 5, t0);
+            app.handle(Action::Restart, t0 + at);
+            assert_eq!(app.screen(), Screen::Idle);
+            assert_eq!(app.typing().cursor(), 0);
+            assert_eq!(app.typing().total_keystrokes(), 0);
+            assert!(app.sampler.samples().is_empty());
+            assert_eq!(app.remaining(), deadline);
+        }
+    }
+
+    #[test]
+    fn repeated_restart_stays_idle_and_rerolls() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        let mut last = app.typing().target().to_owned();
+        for _ in 0..3 {
+            app.handle(Action::Restart, t0);
+            assert_eq!(app.screen(), Screen::Idle);
+            assert_ne!(app.typing().target(), last);
+            last = app.typing().target().to_owned();
+        }
     }
 
     #[test]
