@@ -16,7 +16,8 @@ const MAX_TEXT_WIDTH: u16 = 60;
 const WINDOW_ROWS: usize = 3;
 const LABEL_WIDTH: usize = 13;
 const RESULTS_HINT: &str = "tab: restart   esc: quit";
-const IDLE_HINT: &str = "start typing to begin";
+const IDLE_HINT: &str = "start typing to begin   tab: restart";
+const RUNNING_HINT: &str = "tab: restart";
 
 const CORRECT: Style = Style::new();
 const INCORRECT: Style = Style::new().fg(Color::Red);
@@ -30,13 +31,13 @@ const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     match app.screen() {
-        Screen::Idle => draw_typing(frame, area, app, true),
-        Screen::Running => draw_typing(frame, area, app, false),
+        Screen::Idle => draw_typing(frame, area, app, IDLE_HINT),
+        Screen::Running => draw_typing(frame, area, app, RUNNING_HINT),
         Screen::Results(r) => draw_results(frame, area, &r),
     }
 }
 
-fn draw_typing(frame: &mut Frame, area: Rect, app: &App, idle: bool) {
+fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
     // timer, gap, text rows, gap, hint
     let block = centered(area, MAX_TEXT_WIDTH, WINDOW_ROWS as u16 + 4);
     if block.width == 0 {
@@ -75,9 +76,7 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, idle: bool) {
         frame.render_widget(Paragraph::new(line), Rect::new(text.x, y, text.width, 1));
     }
 
-    if idle {
-        frame.render_widget(Paragraph::new(Span::styled(IDLE_HINT, DIM)), hint);
-    }
+    frame.render_widget(Paragraph::new(Span::styled(hint_text, DIM)), hint);
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
@@ -360,11 +359,26 @@ mod tests {
     }
 
     #[test]
-    fn running_hides_hint_and_shows_time() {
+    fn hints_fit_the_text_block() {
+        for hint in [IDLE_HINT, RUNNING_HINT] {
+            assert!(hint.chars().count() <= usize::from(MAX_TEXT_WIDTH));
+        }
+    }
+
+    #[test]
+    fn results_show_no_typing_hint() {
+        let out = dump(&render(&results_app(), 80, 24));
+        assert!(!out.contains("start typing"));
+    }
+
+    #[test]
+    fn running_shows_restart_hint_and_time() {
         let (mut app, t0) = typed(5);
         app.tick(t0 + Duration::from_millis(1500));
         let buf = render(&app, 80, 24);
-        assert!(!dump(&buf).contains(IDLE_HINT));
+        let out = lines(&buf);
+        assert!(out.iter().any(|l| l.trim() == RUNNING_HINT));
+        assert!(!dump(&buf).contains("start typing"));
         assert!(lines(&buf).iter().any(|l| l.trim() == "29"));
     }
 
@@ -432,7 +446,7 @@ mod tests {
     fn running_text_stays_within_three_rows_on_narrow_terminal() {
         let (app, _) = typed(300);
         let out = lines(&render(&app, 20, 10));
-        assert!(out.iter().filter(|l| !l.is_empty()).count() <= 4);
+        assert!(out.iter().filter(|l| !l.is_empty()).count() <= 5);
     }
 
     #[test]
