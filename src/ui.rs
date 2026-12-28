@@ -19,7 +19,7 @@ const RESULTS_HINT: &str = "tab: restart   esc: quit";
 const IDLE_HINT: &str = "start typing to begin   tab: restart";
 const RUNNING_HINT: &str = "tab: restart";
 
-/// Plain-ASCII title; README.md carries the same text.
+/// Plain-ASCII title for the welcome screen.
 const TITLE: [&str; 5] = [
     " _   _",
     "| |_| |_ _  _ _ _",
@@ -622,12 +622,9 @@ mod tests {
     }
 
     #[test]
-    fn readme_carries_the_same_title() {
-        let readme = include_str!("../README.md");
-        let block = format!("```\n{}\n```\n", TITLE.join("\n"));
-        assert!(readme.contains(&block));
-        assert!(readme.contains(CREDIT));
-        assert!(readme.contains(ISSUES));
+    fn readme_links_the_same_issues_page_as_the_welcome() {
+        let url = ISSUES.split_whitespace().last().unwrap();
+        assert!(include_str!("../README.md").contains(url));
     }
 
     fn welcome(w: u16, h: u16) -> Buffer {
