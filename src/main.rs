@@ -1,15 +1,26 @@
-// dead_code is allowed per module until app.rs wires each one in.
-#[allow(dead_code)]
+mod app;
 mod event;
-#[allow(dead_code)]
 mod metrics;
-#[allow(dead_code)]
 mod text;
-#[allow(dead_code)]
 mod timer;
-#[allow(dead_code)]
 mod typing;
+mod ui;
 
-fn main() {
-    println!("Hello, world!");
+use std::io;
+
+/// Sole owner of terminal cleanup. `ratatui::init` also installs a panic hook that restores
+/// the terminal, so panics are covered too; Drop covers normal exit and errors from the loop.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
+fn main() -> io::Result<()> {
+    // Guard first: `try_init` can fail after enabling raw mode, and restore is safe to repeat.
+    let _guard = TerminalGuard;
+    let mut terminal = ratatui::try_init()?;
+    app::run(&mut terminal, &mut app::App::new())
 }
