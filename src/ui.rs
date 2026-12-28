@@ -85,21 +85,33 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
-    let lines = vec![
-        result_line("wpm", r.wpm, ""),
-        result_line("accuracy", r.accuracy, "%"),
-        result_line("consistency", r.consistency, "%"),
-        Line::from(""),
-        Line::from(Span::styled(RESULTS_HINT, HINT)),
+    let rows = [
+        ("wpm", r.wpm.to_string()),
+        ("accuracy", format!("{}%", r.accuracy)),
+        ("consistency", format!("{}%", r.consistency)),
     ];
-    let width = RESULTS_HINT.len() as u16;
-    frame.render_widget(Paragraph::new(lines), centered(area, width, 5));
+    let value_width = rows.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+    let block = centered(area, RESULTS_HINT.len() as u16, 5);
+    let [stats, _, hint] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(block);
+    // The stats are narrower than the hint, so center them on their own width.
+    let stats = centered(stats, (LABEL_WIDTH + value_width) as u16, 3);
+    let lines: Vec<Line> = rows.iter().map(|(l, v)| result_line(l, v)).collect();
+    frame.render_widget(Paragraph::new(lines), stats);
+    frame.render_widget(
+        Paragraph::new(Span::styled(RESULTS_HINT, HINT)).centered(),
+        hint,
+    );
 }
 
-fn result_line(label: &str, value: u32, unit: &str) -> Line<'static> {
+fn result_line(label: &str, value: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("{label:<LABEL_WIDTH$}"), DIM),
-        Span::styled(format!("{value}{unit}"), BOLD),
+        Span::styled(format!("{label:<LABEL_WIDTH$}"), HINT),
+        Span::styled(value.to_owned(), BOLD),
     ])
 }
 
@@ -527,5 +539,25 @@ mod tests {
         let (x, y) = column_of(&buf, RESULTS_HINT);
         assert_eq!(buf[(x, y)].fg, Color::Reset);
         assert!(buf[(x, y)].modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn results_stats_and_hint_are_centered_on_screen() {
+        let buf = render(&results_app(), 80, 24);
+        let (stats_x, _) = column_of(&buf, "wpm");
+        // "100%" is the widest value, so the stats block is LABEL_WIDTH + 4 wide.
+        assert_eq!(usize::from(stats_x), (80 - (LABEL_WIDTH + 4)) / 2);
+        let (hint_x, _) = column_of(&buf, RESULTS_HINT);
+        assert_eq!(usize::from(hint_x), (80 - RESULTS_HINT.len()) / 2);
+    }
+
+    #[test]
+    fn results_labels_share_the_hint_style() {
+        let buf = render(&results_app(), 80, 24);
+        for label in ["wpm", "accuracy", "consistency"] {
+            let (x, y) = column_of(&buf, label);
+            assert_eq!(buf[(x, y)].fg, Color::Reset, "{label}");
+            assert!(buf[(x, y)].modifier.contains(Modifier::DIM), "{label}");
+        }
     }
 }
