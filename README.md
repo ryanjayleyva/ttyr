@@ -1,5 +1,16 @@
 # ttyr
 
+```
+ _   _
+| |_| |_ _  _ _ _
+|  _|  _| || | '_|
+ \__|\__|\_, |_|
+         |__/
+```
+
+by Ryan Jay Leyva
+Issues and bugs: https://github.com/ryanjayleyva/ttyr/issues
+
 A minimalist typing speed test for the terminal, inspired by Monkeytype.
 
 You get 30 seconds of random lowercase English words, tuned for the Colemak-DH
