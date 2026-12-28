@@ -72,4 +72,14 @@ mod tests {
         let w: Vec<&str> = t.split(' ').collect();
         assert!(w.windows(2).all(|p| p[0] != p[1]));
     }
+
+    #[test]
+    fn word_list_favours_colemak_dh_home_row() {
+        const HOME_ROW: &str = "arstgmneio";
+        let letters = WORDS.chars().filter(char::is_ascii_lowercase);
+        let total = letters.clone().count();
+        let home = letters.filter(|c| HOME_ROW.contains(*c)).count();
+        // The list is hand-curated; this guards the bias against careless edits.
+        assert!(home * 100 >= total * 70, "home row share {home}/{total}");
+    }
 }
