@@ -21,6 +21,7 @@ layout. The timer starts on your first keystroke.
 | Key                 | Action                           |
 |---------------------|----------------------------------|
 | any letter or space | type                             |
+| Enter               | start (on the welcome screen)    |
 | Backspace           | undo the last character          |
 | Tab                 | restart                          |
 | Esc, Ctrl-C         | quit                             |
