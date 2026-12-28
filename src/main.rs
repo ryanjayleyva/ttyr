@@ -1,6 +1,8 @@
 // dead_code is allowed per module until app.rs wires each one in.
 #[allow(dead_code)]
 mod text;
+#[allow(dead_code)]
+mod typing;
 
 fn main() {
     println!("Hello, world!");
