@@ -19,6 +19,19 @@ const RESULTS_HINT: &str = "tab: restart   esc: quit";
 const IDLE_HINT: &str = "start typing to begin   tab: restart";
 const RUNNING_HINT: &str = "tab: restart";
 
+/// Plain-ASCII title; README.md carries the same text.
+const TITLE: [&str; 5] = [
+    " _   _",
+    "| |_| |_ _  _ _ _",
+    "|  _|  _| || | '_|",
+    " \\__|\\__|\\_, |_|",
+    "         |__/",
+];
+const CREDIT: &str = "by Ryan Jay Leyva";
+const ISSUES: &str = "Issues and bugs: https://github.com/ryanjayleyva/ttyr/issues";
+/// Title, credit and issues rows.
+const WELCOME_ROWS: u16 = TITLE.len() as u16 + 2;
+
 const CORRECT: Style = Style::new();
 const INCORRECT: Style = Style::new().fg(Color::Red);
 /// A wrong space has no glyph to colour, so it gets a background instead.
@@ -44,6 +57,9 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
     let block = centered(area, MAX_TEXT_WIDTH, WINDOW_ROWS as u16 + 4);
     if block.width == 0 {
         return;
+    }
+    if app.welcome() {
+        draw_welcome(frame, area, block);
     }
     let [timer, _, text, _, hint] = Layout::vertical([
         Constraint::Length(1),
@@ -82,6 +98,28 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
         Paragraph::new(Span::styled(hint_text, HINT)).centered(),
         hint,
     );
+}
+
+/// Static welcome in the free rows above `block`, one blank row between them.
+/// Dropped whole when it does not fit, so the typing block never moves.
+fn draw_welcome(frame: &mut Frame, area: Rect, block: Rect) {
+    let title_w = TITLE.iter().map(|l| l.len()).max().unwrap_or(0) as u16;
+    let wide = title_w.max(CREDIT.len() as u16).max(ISSUES.len() as u16);
+    let free = block.y - area.y;
+    if area.width < wide || free < WELCOME_ROWS + 1 {
+        return;
+    }
+    let top = block.y - 1 - WELCOME_ROWS;
+    let title_x = area.x + (area.width - title_w) / 2;
+    for (i, row) in TITLE.iter().enumerate() {
+        let r = Rect::new(title_x, top + i as u16, title_w, 1);
+        frame.render_widget(Paragraph::new(Span::styled(*row, BOLD)), r);
+    }
+    for (i, text) in [CREDIT, ISSUES].into_iter().enumerate() {
+        let row = Rect::new(area.x, top + TITLE.len() as u16 + i as u16, area.width, 1);
+        let r = centered(row, text.len() as u16, 1);
+        frame.render_widget(Paragraph::new(Span::styled(text, HINT)), r);
+    }
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
@@ -559,5 +597,99 @@ mod tests {
             assert_eq!(buf[(x, y)].fg, Color::Reset, "{label}");
             assert!(buf[(x, y)].modifier.contains(Modifier::DIM), "{label}");
         }
+    }
+
+    fn idle_rerolled() -> App {
+        let mut app = App::new();
+        app.handle(Action::Restart, Instant::now());
+        app
+    }
+
+    /// Per row at or below the timer: its first column, or None when blank.
+    /// Text is random, so only positions are compared.
+    fn typing_block(buf: &Buffer) -> Vec<Option<usize>> {
+        let all = lines(buf);
+        let y = all.iter().position(|l| l.trim() == "30").unwrap();
+        all[y..].iter().map(|l| l.find(|c| c != ' ')).collect()
+    }
+
+    #[test]
+    fn title_is_small_plain_ascii() {
+        assert!(TITLE.len() <= 5);
+        for row in TITLE {
+            assert!(row.is_ascii() && row.len() <= 24, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn readme_carries_the_same_title() {
+        let readme = include_str!("../README.md");
+        let block = format!("```\n{}\n```\n", TITLE.join("\n"));
+        assert!(readme.contains(&block));
+        assert!(readme.contains(CREDIT));
+        assert!(readme.contains(ISSUES));
+    }
+
+    #[test]
+    fn welcome_shows_centered_and_styled_at_80x24() {
+        let buf = render(&App::new(), 80, 24);
+        let out = lines(&buf);
+        // Typing block is rows 8..15 at height 24; welcome ends one blank row above.
+        let top = 8 - 1 - usize::from(WELCOME_ROWS);
+        for (i, row) in TITLE.iter().enumerate() {
+            assert_eq!(
+                out[top + i],
+                format!("{}{row}", " ".repeat((80 - 18) / 2)).trim_end()
+            );
+        }
+        let (cx, cy) = column_of(&buf, CREDIT);
+        let (ix, iy) = column_of(&buf, ISSUES);
+        assert_eq!(
+            (usize::from(cy), usize::from(iy)),
+            (top + TITLE.len(), top + TITLE.len() + 1)
+        );
+        assert_eq!(usize::from(cx), (80 - CREDIT.len()) / 2);
+        assert_eq!(usize::from(ix), (80 - ISSUES.len()) / 2);
+        assert!(out[7].is_empty());
+        for (x, y) in [(cx, cy), (ix, iy)] {
+            assert_eq!(buf[(x, y)].fg, Color::Reset);
+            assert!(buf[(x, y)].modifier.contains(Modifier::DIM));
+        }
+        let (tx, ty) = column_of(&buf, "|  _|");
+        assert!(buf[(tx, ty)].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn typing_block_does_not_move_when_welcome_goes() {
+        for (w, h) in [(80, 24), (62, 21), (100, 40)] {
+            let with = render(&App::new(), w, h);
+            let without = render(&idle_rerolled(), w, h);
+            assert_ne!(lines(&with), lines(&without));
+            assert_eq!(typing_block(&with), typing_block(&without));
+            let (_, y) = column_of(&without, "30");
+            assert_eq!(column_of(&with, "30").1, y);
+        }
+    }
+
+    #[test]
+    fn welcome_is_gone_after_typing_tab_and_results() {
+        let (running, _) = typed(1);
+        for app in [&running, &idle_rerolled(), &results_app()] {
+            let out = dump(&render(app, 80, 24));
+            assert!(!out.contains(CREDIT) && !out.contains(ISSUES));
+            assert!(!out.contains(TITLE[3]));
+        }
+    }
+
+    #[test]
+    fn welcome_is_dropped_when_too_short_or_narrow() {
+        let shows = |w, h| dump(&render(&App::new(), w, h)).contains(CREDIT);
+        // Height 23 puts the typing block at row 8, exactly title + 2 + gap above.
+        assert!(shows(80, 23));
+        assert!(!shows(80, 22));
+        assert!(!shows(80, 12));
+        assert!(shows(ISSUES.len() as u16, 24));
+        assert!(!shows(ISSUES.len() as u16 - 1, 24));
+        assert!(!shows(40, 24));
     }
 }
