@@ -1,0 +1,338 @@
+use std::io;
+use std::time::{Duration, Instant};
+
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event};
+
+use crate::event::{self as input, Action};
+use crate::metrics::{self, Results, Sampler};
+use crate::text;
+use crate::timer::Timer;
+use crate::typing::Typing;
+use crate::ui;
+
+const TEST_SECS: u64 = 30;
+const WORD_COUNT: usize = 200;
+/// Upper bound on one poll so the countdown redraws without keyboard input.
+const POLL_TIMEOUT: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Idle,
+    Running,
+    Results(Results),
+}
+
+pub struct App {
+    screen: Screen,
+    typing: Typing,
+    timer: Timer,
+    sampler: Sampler,
+    /// Last instant seen by `handle`/`tick`, so rendering needs no clock of its own.
+    now: Instant,
+    quit: bool,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self::fresh(Instant::now())
+    }
+
+    fn fresh(now: Instant) -> Self {
+        Self {
+            screen: Screen::Idle,
+            typing: Typing::new(&text::generate(WORD_COUNT)),
+            timer: Timer::new(Duration::from_secs(TEST_SECS)),
+            sampler: Sampler::new(),
+            now,
+            quit: false,
+        }
+    }
+
+    /// The single session reset: new text, timer and metrics.
+    fn reset(&mut self) {
+        *self = Self::fresh(self.now);
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    pub fn typing(&self) -> &Typing {
+        &self.typing
+    }
+
+    pub fn remaining(&self) -> Duration {
+        self.timer.remaining(self.now)
+    }
+
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    pub fn handle(&mut self, action: Action, now: Instant) {
+        self.now = now;
+        if action == Action::Quit {
+            self.quit = true;
+            return;
+        }
+        // A key at or after the deadline must not count even if `tick` has not run yet.
+        self.expire_if_due(now);
+        match (self.screen, action) {
+            (Screen::Idle, Action::Char(c)) => {
+                self.timer.start(now);
+                self.typing.type_char(c);
+                self.screen = Screen::Running;
+            }
+            (Screen::Running, Action::Char(c)) => self.typing.type_char(c),
+            (Screen::Running, Action::Backspace) => self.typing.backspace(),
+            (Screen::Results(_), Action::Restart) => self.reset(),
+            _ => {}
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        self.now = now;
+        // Expire first: a late tick must not add a sample from beyond the test window.
+        self.expire_if_due(now);
+        if self.screen == Screen::Running {
+            let elapsed = self.timer.elapsed(now).as_secs_f64();
+            self.sampler.record(elapsed, self.typing.correct_chars());
+        }
+    }
+
+    fn expire_if_due(&mut self, now: Instant) {
+        if self.screen != Screen::Running || !self.timer.is_expired(now) {
+            return;
+        }
+        let secs = TEST_SECS as f64;
+        self.sampler.record(secs, self.typing.correct_chars());
+        self.screen = Screen::Results(metrics::results(
+            self.typing.correct_chars(),
+            self.typing.correct_keystrokes(),
+            self.typing.total_keystrokes(),
+            secs,
+            self.sampler.samples(),
+        ));
+    }
+}
+
+/// Draws, then waits for input at most `POLL_TIMEOUT`, until the user quits.
+pub fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
+    while !app.should_quit() {
+        terminal.draw(|frame| ui::draw(frame, app))?;
+        let mut ready = event::poll(POLL_TIMEOUT)?;
+        while ready {
+            // Resize needs no handling here: the next draw adapts to the new size.
+            if let Event::Key(key) = event::read()?
+                && let Some(action) = input::from_key(key)
+            {
+                app.handle(action, Instant::now());
+            }
+            ready = event::poll(Duration::ZERO)?;
+        }
+        app.tick(Instant::now());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn secs(t0: Instant, s: f64) -> Instant {
+        t0 + Duration::from_secs_f64(s)
+    }
+
+    /// Types the target's first `n` chars correctly at `now`.
+    fn type_ok(app: &mut App, n: usize, now: Instant) {
+        let chars: Vec<char> = app.typing().target().chars().take(n).collect();
+        for c in chars {
+            app.handle(Action::Char(c), now);
+        }
+    }
+
+    fn running(t0: Instant) -> App {
+        let mut app = App::fresh(t0);
+        type_ok(&mut app, 1, t0);
+        app
+    }
+
+    #[test]
+    fn starts_idle_with_full_time() {
+        let app = App::fresh(Instant::now());
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        assert!(!app.should_quit());
+    }
+
+    #[test]
+    fn idle_ignores_backspace_restart_and_tick() {
+        let t0 = Instant::now();
+        let mut app = App::fresh(t0);
+        let target = app.typing().target().to_owned();
+        app.handle(Action::Backspace, t0);
+        app.handle(Action::Restart, t0);
+        app.tick(secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_eq!(app.typing().target(), target);
+        assert_eq!(app.typing().cursor(), 0);
+    }
+
+    #[test]
+    fn first_char_starts_timer_and_is_typed() {
+        let t0 = Instant::now();
+        let app = running(t0);
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.typing().cursor(), 1);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+    }
+
+    #[test]
+    fn running_types_backspaces_and_ignores_restart() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Char('x'), secs(t0, 1.0));
+        assert_eq!(app.typing().cursor(), 2);
+        app.handle(Action::Backspace, secs(t0, 1.0));
+        assert_eq!(app.typing().cursor(), 1);
+        app.handle(Action::Restart, secs(t0, 1.0));
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.typing().cursor(), 1);
+    }
+
+    #[test]
+    fn backspace_at_zero_is_safe() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Backspace, t0);
+        app.handle(Action::Backspace, t0);
+        assert_eq!(app.typing().cursor(), 0);
+        assert_eq!(app.screen(), Screen::Running);
+    }
+
+    #[test]
+    fn tick_counts_down_and_stays_running_before_deadline() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.tick(secs(t0, 10.0));
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.remaining(), Duration::from_secs(20));
+        app.tick(secs(t0, 29.999));
+        assert_eq!(app.screen(), Screen::Running);
+    }
+
+    #[test]
+    fn tick_at_exactly_30s_expires() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.tick(secs(t0, TEST_SECS as f64));
+        assert!(matches!(app.screen(), Screen::Results(_)));
+        assert_eq!(app.remaining(), Duration::ZERO);
+    }
+
+    #[test]
+    fn results_use_full_duration_and_typed_input() {
+        let t0 = Instant::now();
+        let mut app = App::fresh(t0);
+        type_ok(&mut app, 50, t0);
+        app.tick(secs(t0, 31.0));
+        // 50 correct chars / 5 / 0.5 min = 20 wpm, all keystrokes correct.
+        let Screen::Results(r) = app.screen() else {
+            panic!("expected results");
+        };
+        assert_eq!(r.wpm, 20);
+        assert_eq!(r.accuracy, 100);
+    }
+
+    #[test]
+    fn keystroke_at_deadline_is_rejected_before_tick() {
+        let t0 = Instant::now();
+        let mut app = App::fresh(t0);
+        type_ok(&mut app, 10, t0);
+        let late = secs(t0, TEST_SECS as f64);
+        app.handle(Action::Char('z'), late);
+        assert!(matches!(app.screen(), Screen::Results(_)));
+        assert_eq!(app.typing().cursor(), 10);
+        assert_eq!(app.typing().total_keystrokes(), 10);
+    }
+
+    #[test]
+    fn keystroke_just_before_deadline_counts() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Char('z'), secs(t0, 29.999));
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.typing().cursor(), 2);
+    }
+
+    #[test]
+    fn late_backspace_is_rejected() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Backspace, secs(t0, 30.0));
+        assert!(matches!(app.screen(), Screen::Results(_)));
+        assert_eq!(app.typing().cursor(), 1);
+    }
+
+    #[test]
+    fn results_ignore_typing_and_results_are_computed_once() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.tick(secs(t0, 30.0));
+        let done = app.screen();
+        app.handle(Action::Char('a'), secs(t0, 31.0));
+        app.handle(Action::Backspace, secs(t0, 31.0));
+        app.tick(secs(t0, 60.0));
+        assert_eq!(app.screen(), done);
+        assert_eq!(app.typing().cursor(), 1);
+    }
+
+    #[test]
+    fn restart_from_results_gives_fresh_idle_state() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        let old = app.typing().target().to_owned();
+        app.tick(secs(t0, 30.0));
+        app.handle(Action::Restart, secs(t0, 31.0));
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_eq!(app.typing().cursor(), 0);
+        assert_eq!(app.typing().total_keystrokes(), 0);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        assert_ne!(app.typing().target(), old);
+        // The fresh timer starts on the next first char, not from the old one.
+        app.handle(Action::Char('a'), secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Running);
+    }
+
+    #[test]
+    fn quit_works_in_every_state() {
+        let t0 = Instant::now();
+        let mut idle = App::fresh(t0);
+        idle.handle(Action::Quit, t0);
+        assert!(idle.should_quit());
+
+        let mut run = running(t0);
+        run.handle(Action::Quit, t0);
+        assert!(run.should_quit());
+
+        let mut done = running(t0);
+        done.tick(secs(t0, 30.0));
+        done.handle(Action::Quit, secs(t0, 31.0));
+        assert!(done.should_quit());
+    }
+
+    #[test]
+    fn very_late_tick_expires_without_a_sample_past_the_window() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        type_ok(&mut app, 10, secs(t0, 1.0));
+        app.tick(secs(t0, 1000.0));
+        let Screen::Results(first) = app.screen() else {
+            panic!("expected Results");
+        };
+        assert!(app.sampler.samples().len() <= TEST_SECS as usize);
+        app.tick(secs(t0, 2000.0));
+        assert_eq!(app.screen(), Screen::Results(first));
+    }
+}
