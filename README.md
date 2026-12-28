@@ -11,7 +11,7 @@ layout. The timer starts on your first keystroke.
 |---------------------|----------------------------------|
 | any letter or space | type                             |
 | Backspace           | undo the last character          |
-| Tab                 | new test (on the results screen) |
+| Tab                 | new test                         |
 | Esc, Ctrl-C         | quit                             |
 
 ## Results
