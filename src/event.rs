@@ -5,6 +5,7 @@ pub enum Action {
     Char(char),
     Backspace,
     Restart,
+    Start,
     Quit,
 }
 
@@ -20,6 +21,7 @@ pub fn from_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Esc => Some(Action::Quit),
         KeyCode::Tab => Some(Action::Restart),
         KeyCode::Backspace => Some(Action::Backspace),
+        KeyCode::Enter if !ctrl && !alt => Some(Action::Start),
         KeyCode::Char(c) if !ctrl && !alt => Some(Action::Char(c)),
         _ => None,
     }
@@ -43,12 +45,12 @@ mod tests {
         assert_eq!(press(KeyCode::Char(' ')), Some(Action::Char(' ')));
         assert_eq!(press(KeyCode::Backspace), Some(Action::Backspace));
         assert_eq!(press(KeyCode::Tab), Some(Action::Restart));
+        assert_eq!(press(KeyCode::Enter), Some(Action::Start));
         assert_eq!(press(KeyCode::Esc), Some(Action::Quit));
     }
 
     #[test]
     fn unmapped_keys_are_ignored() {
-        assert_eq!(press(KeyCode::Enter), None);
         assert_eq!(press(KeyCode::Left), None);
         assert_eq!(press(KeyCode::F(1)), None);
     }
@@ -61,6 +63,10 @@ mod tests {
                 None
             );
             assert_eq!(from_key(key(KeyCode::Esc, KeyModifiers::NONE, kind)), None);
+            assert_eq!(
+                from_key(key(KeyCode::Enter, KeyModifiers::NONE, kind)),
+                None
+            );
         }
     }
 
@@ -92,5 +98,14 @@ mod tests {
         assert_eq!(with(KeyModifiers::CONTROL), None);
         assert_eq!(with(KeyModifiers::ALT), None);
         assert_eq!(with(KeyModifiers::CONTROL | KeyModifiers::SHIFT), None);
+    }
+
+    #[test]
+    fn enter_with_ctrl_or_alt_is_not_start() {
+        for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            assert_eq!(from_key(key(KeyCode::Enter, m, KeyEventKind::Press)), None);
+        }
+        let shift = key(KeyCode::Enter, KeyModifiers::SHIFT, KeyEventKind::Press);
+        assert_eq!(from_key(shift), Some(Action::Start));
     }
 }

@@ -18,6 +18,8 @@ const POLL_TIMEOUT: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    /// Just launched; the timer has not started. Never re-entered.
+    Welcome,
     Idle,
     Running,
     Results(Results),
@@ -31,14 +33,12 @@ pub struct App {
     /// Last instant seen by `handle`/`tick`, so rendering needs no clock of its own.
     now: Instant,
     quit: bool,
-    /// True only on the first Idle screen of the process; never set again.
-    welcome: bool,
 }
 
 impl App {
     pub fn new() -> Self {
         Self {
-            welcome: true,
+            screen: Screen::Welcome,
             ..Self::fresh(Instant::now())
         }
     }
@@ -51,7 +51,6 @@ impl App {
             sampler: Sampler::new(),
             now,
             quit: false,
-            welcome: false,
         }
     }
 
@@ -62,10 +61,6 @@ impl App {
 
     pub fn screen(&self) -> Screen {
         self.screen
-    }
-
-    pub fn welcome(&self) -> bool {
-        self.welcome
     }
 
     pub fn typing(&self) -> &Typing {
@@ -93,10 +88,10 @@ impl App {
                 self.timer.start(now);
                 self.typing.type_char(c);
                 self.screen = Screen::Running;
-                self.welcome = false;
             }
             (Screen::Running, Action::Char(c)) => self.typing.type_char(c),
             (Screen::Running, Action::Backspace) => self.typing.backspace(),
+            (Screen::Welcome, Action::Start) => self.screen = Screen::Idle,
             (_, Action::Restart) => self.reset(),
             _ => {}
         }
@@ -178,70 +173,134 @@ mod tests {
     }
 
     #[test]
-    fn new_app_shows_welcome_and_first_char_clears_it() {
-        let t0 = Instant::now();
-        let mut app = App::new();
-        assert!(app.welcome());
-        app.handle(Action::Backspace, t0);
-        app.tick(secs(t0, 1.0));
-        assert!(app.welcome());
-        type_ok(&mut app, 1, t0);
-        assert!(!app.welcome());
+    fn new_app_is_welcome_with_full_time() {
+        let app = App::new();
+        assert_eq!(app.screen(), Screen::Welcome);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
     }
 
     #[test]
-    fn restart_from_idle_ends_the_welcome() {
+    fn start_leaves_welcome_and_keeps_the_text() {
         let t0 = Instant::now();
         let mut app = App::new();
-        app.handle(Action::Restart, t0);
-        assert!(!app.welcome());
-    }
-
-    #[test]
-    fn welcome_never_returns_after_restart_from_running() {
-        let t0 = Instant::now();
-        let mut app = App::new();
-        type_ok(&mut app, 2, t0);
-        app.handle(Action::Restart, t0);
-        assert!(!app.welcome());
-        type_ok(&mut app, 2, t0);
-        assert!(!app.welcome());
-        app.handle(Action::Restart, t0);
-        assert!(!app.welcome());
-    }
-
-    #[test]
-    fn welcome_never_returns_after_results() {
-        let t0 = Instant::now();
-        let mut app = App::new();
-        type_ok(&mut app, 2, t0);
-        app.tick(secs(t0, 31.0));
-        assert!(matches!(app.screen(), Screen::Results(_)));
-        assert!(!app.welcome());
-        app.handle(Action::Restart, secs(t0, 32.0));
+        let text = app.typing().target().to_owned();
+        app.handle(Action::Start, t0);
         assert_eq!(app.screen(), Screen::Idle);
-        assert!(!app.welcome());
-        type_ok(&mut app, 2, secs(t0, 33.0));
-        app.tick(secs(t0, 70.0));
-        app.handle(Action::Restart, secs(t0, 71.0));
-        assert!(!app.welcome());
+        assert_eq!(app.typing().target(), text);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
     }
 
     #[test]
-    fn welcome_only_while_idle() {
+    fn restart_on_welcome_goes_idle_with_new_text() {
+        let mut app = App::new();
+        let text = app.typing().target().to_owned();
+        app.handle(Action::Restart, Instant::now());
+        assert_eq!(app.screen(), Screen::Idle);
+        assert_ne!(app.typing().target(), text);
+    }
+
+    #[test]
+    fn welcome_ignores_typing_and_tick() {
         let t0 = Instant::now();
         let mut app = App::new();
-        for step in 0..4 {
-            if app.welcome() {
-                assert_eq!(app.screen(), Screen::Idle);
-            }
-            match step {
-                0 => type_ok(&mut app, 1, t0),
-                1 => app.tick(secs(t0, 31.0)),
-                _ => app.handle(Action::Restart, secs(t0, 32.0)),
+        let text = app.typing().target().to_owned();
+        app.handle(Action::Char('a'), t0);
+        app.handle(Action::Backspace, t0);
+        app.tick(secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Welcome);
+        assert_eq!(app.typing().target(), text);
+        assert_eq!(app.typing().cursor(), 0);
+        assert_eq!(app.typing().total_keystrokes(), 0);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+        // The ignored letter did not start the timer: the first char after Start does.
+        app.handle(Action::Start, secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Idle);
+        type_ok(&mut app, 1, secs(t0, 100.0));
+        assert_eq!(app.screen(), Screen::Running);
+        assert_eq!(app.remaining(), Duration::from_secs(TEST_SECS));
+    }
+
+    #[test]
+    fn start_is_ignored_outside_welcome() {
+        let t0 = Instant::now();
+        let mut idle = App::fresh(t0);
+        idle.handle(Action::Start, t0);
+        assert_eq!(idle.screen(), Screen::Idle);
+
+        let mut run = running(t0);
+        run.handle(Action::Start, t0);
+        assert_eq!(run.screen(), Screen::Running);
+        assert_eq!(run.typing().cursor(), 1);
+
+        let mut done = running(t0);
+        done.tick(secs(t0, 30.0));
+        let screen = done.screen();
+        done.handle(Action::Start, secs(t0, 31.0));
+        assert_eq!(done.screen(), screen);
+    }
+
+    #[test]
+    fn quit_works_on_welcome() {
+        let mut app = App::new();
+        app.handle(Action::Quit, Instant::now());
+        assert!(app.should_quit());
+    }
+
+    #[test]
+    fn welcome_is_unreachable_after_leaving_it() {
+        let t0 = Instant::now();
+        let mut app = App::new();
+        app.handle(Action::Start, t0);
+        let script = [
+            Action::Start,
+            Action::Backspace,
+            Action::Char('a'),
+            Action::Char('b'),
+            Action::Restart,
+            Action::Restart,
+            Action::Start,
+            Action::Char('a'),
+            Action::Restart,
+            Action::Char('a'),
+        ];
+        for (i, action) in script.into_iter().enumerate() {
+            app.handle(action, secs(t0, i as f64));
+            assert_ne!(app.screen(), Screen::Welcome);
+        }
+        app.tick(secs(t0, 100.0));
+        assert!(matches!(app.screen(), Screen::Results(_)));
+        for action in [
+            Action::Start,
+            Action::Char('a'),
+            Action::Restart,
+            Action::Start,
+        ] {
+            app.handle(action, secs(t0, 101.0));
+            assert_ne!(app.screen(), Screen::Welcome);
+        }
+    }
+
+    #[test]
+    fn no_action_returns_to_welcome_from_any_other_state() {
+        let t0 = Instant::now();
+        let actions = [
+            Action::Char('a'),
+            Action::Backspace,
+            Action::Restart,
+            Action::Start,
+        ];
+        let makers: [fn(Instant) -> App; 3] = [App::fresh, running, |t0| {
+            let mut done = running(t0);
+            done.tick(secs(t0, 30.0));
+            done
+        }];
+        for make in makers {
+            for action in actions {
+                let mut app = make(t0);
+                app.handle(action, secs(t0, 31.0));
+                assert_ne!(app.screen(), Screen::Welcome);
             }
         }
-        assert!(!app.welcome());
     }
 
     #[test]

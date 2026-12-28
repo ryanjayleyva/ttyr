@@ -29,8 +29,9 @@ const TITLE: [&str; 5] = [
 ];
 const CREDIT: &str = "by Ryan Jay Leyva";
 const ISSUES: &str = "Issues and bugs: https://github.com/ryanjayleyva/ttyr/issues";
-/// Title, credit and issues rows.
-const WELCOME_ROWS: u16 = TITLE.len() as u16 + 2;
+const PROMPT: &str = "press enter to start";
+/// Title, credit, issues, one blank row, prompt.
+const WELCOME_ROWS: u16 = TITLE.len() as u16 + 4;
 
 const CORRECT: Style = Style::new();
 const INCORRECT: Style = Style::new().fg(Color::Red);
@@ -46,6 +47,7 @@ const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     match app.screen() {
+        Screen::Welcome => draw_welcome(frame, area),
         Screen::Idle => draw_typing(frame, area, app, IDLE_HINT),
         Screen::Running => draw_typing(frame, area, app, RUNNING_HINT),
         Screen::Results(r) => draw_results(frame, area, &r),
@@ -57,9 +59,6 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
     let block = centered(area, MAX_TEXT_WIDTH, WINDOW_ROWS as u16 + 4);
     if block.width == 0 {
         return;
-    }
-    if app.welcome() {
-        draw_welcome(frame, area, block);
     }
     let [timer, _, text, _, hint] = Layout::vertical([
         Constraint::Length(1),
@@ -100,26 +99,34 @@ fn draw_typing(frame: &mut Frame, area: Rect, app: &App, hint_text: &str) {
     );
 }
 
-/// Static welcome in the free rows above `block`, one blank row between them.
-/// Dropped whole when it does not fit, so the typing block never moves.
-fn draw_welcome(frame: &mut Frame, area: Rect, block: Rect) {
+/// Dedicated first screen: the title group centered both ways. When the group
+/// does not fit whole, only the prompt is drawn; if that does not fit, nothing.
+fn draw_welcome(frame: &mut Frame, area: Rect) {
     let title_w = TITLE.iter().map(|l| l.len()).max().unwrap_or(0) as u16;
     let wide = title_w.max(CREDIT.len() as u16).max(ISSUES.len() as u16);
-    let free = block.y - area.y;
-    if area.width < wide || free < WELCOME_ROWS + 1 {
+    if area.width < PROMPT.len() as u16 || area.height == 0 {
         return;
     }
-    let top = block.y - 1 - WELCOME_ROWS;
+    if area.width < wide || area.height < WELCOME_ROWS {
+        centered_line(frame, area, area.y + (area.height - 1) / 2, PROMPT);
+        return;
+    }
+    let top = area.y + (area.height - WELCOME_ROWS) / 2;
     let title_x = area.x + (area.width - title_w) / 2;
     for (i, row) in TITLE.iter().enumerate() {
         let r = Rect::new(title_x, top + i as u16, title_w, 1);
         frame.render_widget(Paragraph::new(Span::styled(*row, BOLD)), r);
     }
-    for (i, text) in [CREDIT, ISSUES].into_iter().enumerate() {
-        let row = Rect::new(area.x, top + TITLE.len() as u16 + i as u16, area.width, 1);
-        let r = centered(row, text.len() as u16, 1);
-        frame.render_widget(Paragraph::new(Span::styled(text, HINT)), r);
-    }
+    let below = top + TITLE.len() as u16;
+    centered_line(frame, area, below, CREDIT);
+    centered_line(frame, area, below + 1, ISSUES);
+    centered_line(frame, area, below + 3, PROMPT);
+}
+
+/// One HINT-styled line centered horizontally on row `y`.
+fn centered_line(frame: &mut Frame, area: Rect, y: u16, text: &str) {
+    let r = centered(Rect::new(area.x, y, area.width, 1), text.len() as u16, 1);
+    frame.render_widget(Paragraph::new(Span::styled(text, HINT)), r);
 }
 
 fn draw_results(frame: &mut Frame, area: Rect, r: &Results) {
@@ -278,9 +285,16 @@ mod tests {
         lines(buf).join("\n")
     }
 
+    /// An app past the welcome, on the plain typing screen.
+    fn idle() -> App {
+        let mut app = App::new();
+        app.handle(Action::Start, Instant::now());
+        app
+    }
+
     fn typed(n: usize) -> (App, Instant) {
         let t0 = Instant::now();
-        let mut app = App::new();
+        let mut app = idle();
         let chars: Vec<char> = app.typing().target().chars().take(n).collect();
         for c in chars {
             app.handle(Action::Char(c), t0);
@@ -408,7 +422,7 @@ mod tests {
 
     #[test]
     fn idle_shows_full_time_and_hint() {
-        let out = dump(&render(&App::new(), 80, 24));
+        let out = dump(&render(&idle(), 80, 24));
         assert!(out.contains("30"));
         assert!(out.contains(IDLE_HINT));
     }
@@ -439,7 +453,7 @@ mod tests {
 
     #[test]
     fn countdown_is_bold_yellow() {
-        let buf = render(&App::new(), 80, 24);
+        let buf = render(&idle(), 80, 24);
         let (y, l) = lines(&buf)
             .into_iter()
             .enumerate()
@@ -490,7 +504,7 @@ mod tests {
     #[test]
     fn tiny_and_odd_sizes_do_not_panic() {
         let (running, _) = typed(10);
-        for app in [&App::new(), &running, &results_app()] {
+        for app in [&App::new(), &idle(), &running, &results_app()] {
             for (w, h) in [(0, 0), (1, 1), (10, 2), (5, 0), (0, 5), (20, 10), (200, 50)] {
                 render(app, w, h);
             }
@@ -560,7 +574,7 @@ mod tests {
     #[test]
     fn typing_hints_are_centered_on_screen() {
         let (running, _) = typed(3);
-        for (app, hint) in [(App::new(), IDLE_HINT), (running, RUNNING_HINT)] {
+        for (app, hint) in [(idle(), IDLE_HINT), (running, RUNNING_HINT)] {
             let (x, _) = column_of(&render(&app, 80, 24), hint);
             assert_eq!(usize::from(x), (80 - hint.chars().count()) / 2);
         }
@@ -568,7 +582,7 @@ mod tests {
 
     #[test]
     fn hints_use_default_color_with_dim_modifier() {
-        let buf = render(&App::new(), 80, 24);
+        let buf = render(&idle(), 80, 24);
         let (x, y) = column_of(&buf, IDLE_HINT);
         let cell = &buf[(x, y)];
         assert_eq!(cell.fg, Color::Reset);
@@ -599,20 +613,6 @@ mod tests {
         }
     }
 
-    fn idle_rerolled() -> App {
-        let mut app = App::new();
-        app.handle(Action::Restart, Instant::now());
-        app
-    }
-
-    /// Per row at or below the timer: its first column, or None when blank.
-    /// Text is random, so only positions are compared.
-    fn typing_block(buf: &Buffer) -> Vec<Option<usize>> {
-        let all = lines(buf);
-        let y = all.iter().position(|l| l.trim() == "30").unwrap();
-        all[y..].iter().map(|l| l.find(|c| c != ' ')).collect()
-    }
-
     #[test]
     fn title_is_small_plain_ascii() {
         assert!(TITLE.len() <= 5);
@@ -630,66 +630,89 @@ mod tests {
         assert!(readme.contains(ISSUES));
     }
 
+    fn welcome(w: u16, h: u16) -> Buffer {
+        render(&App::new(), w, h)
+    }
+
     #[test]
     fn welcome_shows_centered_and_styled_at_80x24() {
-        let buf = render(&App::new(), 80, 24);
+        let buf = welcome(80, 24);
         let out = lines(&buf);
-        // Typing block is rows 8..15 at height 24; welcome ends one blank row above.
-        let top = 8 - 1 - usize::from(WELCOME_ROWS);
+        // 9 rows centered in 24: top row is (24 - 9) / 2.
+        let top = (24 - usize::from(WELCOME_ROWS)) / 2;
         for (i, row) in TITLE.iter().enumerate() {
             assert_eq!(
                 out[top + i],
                 format!("{}{row}", " ".repeat((80 - 18) / 2)).trim_end()
             );
         }
-        let (cx, cy) = column_of(&buf, CREDIT);
-        let (ix, iy) = column_of(&buf, ISSUES);
-        assert_eq!(
-            (usize::from(cy), usize::from(iy)),
-            (top + TITLE.len(), top + TITLE.len() + 1)
-        );
-        assert_eq!(usize::from(cx), (80 - CREDIT.len()) / 2);
-        assert_eq!(usize::from(ix), (80 - ISSUES.len()) / 2);
-        assert!(out[7].is_empty());
-        for (x, y) in [(cx, cy), (ix, iy)] {
+        let below = top + TITLE.len();
+        for (text, row) in [(CREDIT, below), (ISSUES, below + 1), (PROMPT, below + 3)] {
+            let (x, y) = column_of(&buf, text);
+            assert_eq!(
+                (usize::from(x), usize::from(y)),
+                ((80 - text.len()) / 2, row)
+            );
             assert_eq!(buf[(x, y)].fg, Color::Reset);
             assert!(buf[(x, y)].modifier.contains(Modifier::DIM));
         }
+        assert!(out[below + 2].is_empty());
+        assert_eq!(out.iter().filter(|l| !l.is_empty()).count(), 8);
         let (tx, ty) = column_of(&buf, "|  _|");
         assert!(buf[(tx, ty)].modifier.contains(Modifier::BOLD));
+        assert_eq!(buf[(tx, ty)].fg, Color::Reset);
     }
 
     #[test]
-    fn typing_block_does_not_move_when_welcome_goes() {
-        for (w, h) in [(80, 24), (62, 21), (100, 40)] {
-            let with = render(&App::new(), w, h);
-            let without = render(&idle_rerolled(), w, h);
-            assert_ne!(lines(&with), lines(&without));
-            assert_eq!(typing_block(&with), typing_block(&without));
-            let (_, y) = column_of(&without, "30");
-            assert_eq!(column_of(&with, "30").1, y);
-        }
+    fn welcome_has_no_typing_screen_content() {
+        let app = App::new();
+        let out = dump(&welcome(80, 24));
+        let first_word = app.typing().target().split(' ').next().unwrap();
+        assert!(!out.contains(first_word));
+        assert!(!out.contains("30"));
+        assert!(!out.contains(IDLE_HINT));
+        assert!(!out.contains("tab: restart"));
     }
 
     #[test]
-    fn welcome_is_gone_after_typing_tab_and_results() {
+    fn idle_shows_no_welcome_text() {
         let (running, _) = typed(1);
-        for app in [&running, &idle_rerolled(), &results_app()] {
+        for app in [&idle(), &running, &results_app()] {
             let out = dump(&render(app, 80, 24));
             assert!(!out.contains(CREDIT) && !out.contains(ISSUES));
-            assert!(!out.contains(TITLE[3]));
+            assert!(!out.contains(PROMPT) && !out.contains(TITLE[3]));
         }
     }
 
     #[test]
-    fn welcome_is_dropped_when_too_short_or_narrow() {
-        let shows = |w, h| dump(&render(&App::new(), w, h)).contains(CREDIT);
-        // Height 23 puts the typing block at row 8, exactly title + 2 + gap above.
-        assert!(shows(80, 23));
-        assert!(!shows(80, 22));
-        assert!(!shows(80, 12));
-        assert!(shows(ISSUES.len() as u16, 24));
-        assert!(!shows(ISSUES.len() as u16 - 1, 24));
-        assert!(!shows(40, 24));
+    fn welcome_boundaries_show_full_group_or_only_prompt() {
+        let wide = ISSUES.len() as u16;
+        let full = |w, h| dump(&welcome(w, h)).contains(CREDIT);
+        assert!(full(wide, WELCOME_ROWS));
+        assert!(!full(wide, WELCOME_ROWS - 1));
+        assert!(!full(wide - 1, WELCOME_ROWS));
+        // Too small for the group: the prompt alone, centered, no title.
+        for (w, h) in [(80, WELCOME_ROWS - 1), (wide - 1, 24), (40, 10)] {
+            let buf = welcome(w, h);
+            let out = lines(&buf);
+            assert_eq!(out.iter().filter(|l| !l.is_empty()).count(), 1, "{w}x{h}");
+            let (x, y) = column_of(&buf, PROMPT);
+            assert_eq!(usize::from(x), (usize::from(w) - PROMPT.len()) / 2);
+            assert_eq!(usize::from(y), (usize::from(h) - 1) / 2);
+        }
+    }
+
+    #[test]
+    fn welcome_draws_nothing_when_the_prompt_does_not_fit() {
+        for (w, h) in [
+            (PROMPT.len() as u16 - 1, 24),
+            (80, 0),
+            (0, 0),
+            (1, 1),
+            (10, 2),
+        ] {
+            assert!(dump(&welcome(w, h)).trim().is_empty(), "{w}x{h}");
+        }
+        assert!(dump(&welcome(PROMPT.len() as u16, 1)).contains(PROMPT));
     }
 }
