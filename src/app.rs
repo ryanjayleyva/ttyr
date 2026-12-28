@@ -335,4 +335,49 @@ mod tests {
         app.tick(secs(t0, 2000.0));
         assert_eq!(app.screen(), Screen::Results(first));
     }
+
+    /// Types the next `n` target chars correctly, continuing from the cursor.
+    fn type_next(app: &mut App, n: usize, now: Instant) {
+        for _ in 0..n {
+            let c = app
+                .typing()
+                .target()
+                .chars()
+                .nth(app.typing().cursor())
+                .unwrap();
+            app.handle(Action::Char(c), now);
+        }
+    }
+
+    #[test]
+    fn steady_typing_scores_high_consistency() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        for s in 1..=30 {
+            type_next(&mut app, 10, secs(t0, f64::from(s) - 0.5));
+            app.tick(secs(t0, f64::from(s)));
+        }
+        let Screen::Results(r) = app.screen() else {
+            panic!("expected Results");
+        };
+        assert_eq!(r.wpm, 120);
+        assert!(r.consistency >= 95, "consistency {}", r.consistency);
+        assert_eq!(r.accuracy, 100);
+    }
+
+    #[test]
+    fn corrected_typo_costs_accuracy_but_not_net_chars() {
+        let t0 = Instant::now();
+        let mut app = running(t0);
+        app.handle(Action::Char('#'), secs(t0, 1.0));
+        app.handle(Action::Backspace, secs(t0, 1.0));
+        type_next(&mut app, 1, secs(t0, 1.0));
+        app.tick(secs(t0, 31.0));
+        let Screen::Results(r) = app.screen() else {
+            panic!("expected Results");
+        };
+        // 2 correct of 3 keystrokes; 2 net correct chars over 30 s is under 1 wpm, rounded up.
+        assert_eq!(r.accuracy, 67);
+        assert_eq!(r.wpm, 1);
+    }
 }
