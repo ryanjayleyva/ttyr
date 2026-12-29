@@ -10,6 +10,7 @@ pub struct Typing {
     target: String,
     chars: Vec<char>,
     marks: Vec<Mark>,
+    correct_chars: usize,
     total_keystrokes: usize,
     correct_keystrokes: usize,
 }
@@ -20,6 +21,7 @@ impl Typing {
             target: target.to_owned(),
             chars: target.chars().collect(),
             marks: Vec::new(),
+            correct_chars: 0,
             total_keystrokes: 0,
             correct_keystrokes: 0,
         }
@@ -31,6 +33,7 @@ impl Typing {
         };
         let mark = if c == expected {
             self.correct_keystrokes += 1;
+            self.correct_chars += 1;
             Mark::Correct
         } else {
             Mark::Incorrect
@@ -41,7 +44,9 @@ impl Typing {
 
     /// Keystroke counters are deliberately untouched: accuracy counts corrected mistakes.
     pub fn backspace(&mut self) {
-        self.marks.pop();
+        if self.marks.pop() == Some(Mark::Correct) {
+            self.correct_chars -= 1;
+        }
     }
 
     pub fn cursor(&self) -> usize {
@@ -57,7 +62,7 @@ impl Typing {
     }
 
     pub fn correct_chars(&self) -> usize {
-        self.marks.iter().filter(|&&m| m == Mark::Correct).count()
+        self.correct_chars
     }
 
     pub fn total_keystrokes(&self) -> usize {
@@ -106,6 +111,17 @@ mod tests {
         t.type_char('a');
         assert_eq!(t.marks(), [Mark::Correct]);
         assert_eq!(t.correct_chars(), 1);
+    }
+
+    #[test]
+    fn backspace_adjusts_correct_chars() {
+        let mut t = typed("abc", "axc");
+        t.backspace();
+        assert_eq!(t.correct_chars(), 1);
+        t.backspace();
+        assert_eq!(t.correct_chars(), 1);
+        t.backspace();
+        assert_eq!(t.correct_chars(), 0);
     }
 
     #[test]
