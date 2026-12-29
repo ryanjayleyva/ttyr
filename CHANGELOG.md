@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Count correct characters incrementally instead of rescanning on every tick (#9).
+
 ## 0.1.0 - 2026-12-28
 
 First release.
